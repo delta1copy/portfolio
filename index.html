@@ -1165,9 +1165,13 @@ footer{border-top:1px solid var(--line)}
      relative link can land on about:blank and look like nothing happened.
      One delegated handler on the document catches every such link (the
      showcase buttons, the screenshot overlays and the deep-dive demo link),
-     so no button can be missed. Before the frame is pointed at a page, the
-     page is checked with a HEAD request: if it cannot be loaded, the viewer
-     says so in plain words instead of showing a silent blank frame.
+     so no button can be missed. Before the frame is pointed at an assets/
+     page, the page is checked with a HEAD request: if it cannot be loaded,
+     the viewer says so in plain words instead of showing a silent blank
+     frame. In the exported single-file build the same links are embedded
+     data:text/html URLs; those skip the HEAD check and load straight into
+     the frame (top-level navigation to a data: URL is blocked by browsers,
+     which is why intercepting them here matters).
      External links (live site, GitHub) keep their normal new-tab behaviour.
      Without JS the links still open their page in this tab. */
   var pgOverlay=document.getElementById("pageViewer"),
@@ -1182,6 +1186,14 @@ footer{border-top:1px solid var(--line)}
     pgOverlay.classList.add("open");
     document.body.classList.add("rsv-lock");
     pgFrame.src="about:blank";
+    if(/^data:/i.test(url)){
+      /* Exported single-file build: the page is embedded as a data: URL.
+         An iframe loads a data: URL fine (only top-level navigation to one
+         is blocked), and HEAD is not supported on data: URLs — point the
+         frame straight at it. */
+      pgFrame.src=url;
+      return true;
+    }
     if(window.fetch){
       fetch(url,{method:"HEAD"}).then(function(r){
         if(!pgOverlay.classList.contains("open")) return;
@@ -1211,7 +1223,15 @@ footer{border-top:1px solid var(--line)}
     var a=e.target&&e.target.closest?e.target.closest("a.open-btn, a.report-btn, a.overlay-open"):null;
     if(!a) return;
     var href=a.getAttribute("href")||"";
-    if(!/^assets\//.test(href)) return; /* external URLs keep default behaviour */
+    /* External links (http/https, mail, phone) and in-page anchors keep
+       their default behaviour. Everything else is a local demo/report page
+       and opens in the viewer: an assets/ path in this build, or a
+       data:text/html URL in the exported single-file build. A data: URL
+       must be intercepted here — left to the browser it becomes a
+       top-level navigation, which browsers block, so the click would
+       silently do nothing. */
+    if(/^(https?:)?\/\//i.test(href)||/^(mailto|tel):/i.test(href)||href.charAt(0)==="#") return;
+    if(!href) return;
     var card=a.closest(".showcase, article, section");
     var name="";
     if(card){ var h=card.querySelector("h3, h2"); if(h) name=h.textContent.trim(); }
@@ -1223,14 +1243,42 @@ footer{border-top:1px solid var(--line)}
      demo: a relative link clicked inside the nested frame resolves against
      the app shell's gateway address and lands on a blank page, while this
      top page loads the same demo reliably (as the buttons above prove).
-     Only local demo pages are accepted; anything else is ignored. */
+     The report names the demo by its assets/ path and title. In this build
+     the path is used as-is; in the exported single-file build that file
+     does not exist — the demo lives in this page as a data: URL on the
+     matching "Open project" button — so the request is resolved against
+     this page's own demo links, first by exact path, then by the demo
+     title the report passed. Anything else is ignored. */
+  function normTitle(s){ return String(s||"").replace(/\s+/g," ").trim().toLowerCase(); }
+  function findDemoHref(path,title){
+    var links=document.querySelectorAll("a.open-btn, a.overlay-open"),i,a,card,h;
+    if(path){
+      for(i=0;i<links.length;i++){
+        a=links[i];
+        if((a.getAttribute("href")||"")===path) return path;
+      }
+    }
+    var want=normTitle(title);
+    if(want){
+      for(i=0;i<links.length;i++){
+        a=links[i];
+        card=a.closest(".showcase, article, section");
+        if(!card) continue;
+        h=card.querySelector("h3, h2");
+        if(h&&normTitle(h.textContent)===want) return a.getAttribute("href")||"";
+      }
+    }
+    return "";
+  }
   window.addEventListener("message",function(e){
     var d=e&&e.data;
     if(!d||d.type!=="charan-open-demo") return;
     var url=String(d.url||"");
-    if(!/^assets\/[A-Za-z0-9._-]+\.html$/.test(url)) return;
     var t=String(d.title||"");
-    openPage(url,(t?t+" — ":"")+"Live Demo");
+    if(/^data:text\/html/i.test(url)){ openPage(url,(t?t+" — ":"")+"Live Demo"); return; }
+    if(!/^assets\/[A-Za-z0-9._\/-]+\.html$/.test(url)) return;
+    var href=findDemoHref(url,t);
+    openPage(href||url,(t?t+" — ":"")+"Live Demo");
   });
 
   /* clip bot: controls are built the first time the panel opens */
